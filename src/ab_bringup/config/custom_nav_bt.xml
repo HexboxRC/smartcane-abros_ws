@@ -1,0 +1,96 @@
+<?xml version="1.0"?>
+<!--
+  custom_nav_bt.xml  —  v3  (final / permanent fix)
+  ==================================================
+  Custom Nav2 Behavior Tree for ab_bringup (Smart Cane / Mecanum Robot).
+
+  v3 changes:
+    Removed ClearingRotation — nav2_clearing_rotation_bt_node.so does not
+    exist in Nav2 Jazzy.  Replaced with alternating Spin via RoundRobin:
+      - First recovery attempt  -> Spin CCW +0.78 rad (45 deg)
+      - Second recovery attempt -> Spin CW  -0.78 rad (45 deg)
+      - Third onward            -> cycles back to CCW
+    Uses only standard BT nodes that ship with Nav2 Jazzy.
+    No extra plugin_lib_names needed in bt_navigator.
+
+  Full recovery sequence per RoundRobin cycle:
+    1a. Spin CCW 45 deg   quick reorientation
+    2.  ClearCostmaps     remove stale obstacle marks
+    1b. Spin CW  45 deg   opposite direction on next cycle
+    3.  BackUp 15cm       create separation from obstacle
+    4.  Wait 1s           let costmap absorb fresh LiDAR scans
+
+  Deploy:
+    cp custom_nav_bt.xml ~/abros_ws/src/ab_bringup/config/custom_nav_bt.xml
+    No rebuild needed if symlink-install was used. Restart nav_stack launch.
+
+  Verify loaded:
+    [bt_navigator] Loading XML: .../ab_bringup/config/custom_nav_bt.xml
+-->
+
+<root BTCPP_format="4" main_tree_to_execute="MainTree">
+
+  <BehaviorTree ID="MainTree">
+    <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+
+      <!-- Primary navigation attempt -->
+      <PipelineSequence name="NavigateWithReplanning">
+
+        <RateController hz="1.0">
+          <RecoveryNode number_of_retries="1" name="ComputePathRecovery">
+            <ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/>
+            <ReactiveFallback name="ComputePathRecoveryFallback">
+              <GoalUpdated/>
+              <ClearEntireCostmap name="ClearGlobalCostmap" service_name="global_costmap/clear_entirely_global_costmap"/>
+            </ReactiveFallback>
+          </RecoveryNode>
+        </RateController>
+
+        <RecoveryNode number_of_retries="1" name="FollowPathRecovery">
+          <FollowPath path="{path}" controller_id="FollowPath" error_code_id="{follow_path_error_code}"/>
+          <ReactiveFallback name="FollowPathRecoveryFallback">
+            <GoalUpdated/>
+            <ClearEntireCostmap name="ClearLocalCostmap" service_name="local_costmap/clear_entirely_local_costmap"/>
+          </ReactiveFallback>
+        </RecoveryNode>
+
+      </PipelineSequence>
+
+      <!--
+        Recovery sequence - RoundRobin cycles through children on each failure:
+          Attempt 1 -> Spin CCW (+0.78 rad)
+          Attempt 2 -> ClearCostmaps
+          Attempt 3 -> Spin CW  (-0.78 rad)  <- opposite direction
+          Attempt 4 -> BackUp 15cm
+          Attempt 5 -> Wait 1s
+          Attempt 6 -> wraps back to Spin CCW
+      -->
+      <ReactiveFallback name="RecoveryFallback">
+        <GoalUpdated/>
+        <RoundRobin name="RecoveryActions">
+
+          <!-- 1a. Spin CCW 45 deg - first attempt -->
+          <Spin spin_dist="0.78" time_allowance="8"/>
+
+          <!-- 2. Clear both costmaps -->
+          <Sequence name="ClearCostmaps">
+            <ClearEntireCostmap name="ClearLocal"  service_name="local_costmap/clear_entirely_local_costmap"/>
+            <ClearEntireCostmap name="ClearGlobal" service_name="global_costmap/clear_entirely_global_costmap"/>
+          </Sequence>
+
+          <!-- 1b. Spin CW 45 deg - opposite direction on next cycle -->
+          <Spin spin_dist="-0.78" time_allowance="8"/>
+
+          <!-- 3. Backup 15cm -->
+          <BackUp backup_dist="0.15" backup_speed="0.05" time_allowance="8"/>
+
+          <!-- 4. Wait 1s -->
+          <Wait wait_duration="1"/>
+
+        </RoundRobin>
+      </ReactiveFallback>
+
+    </RecoveryNode>
+  </BehaviorTree>
+
+</root>

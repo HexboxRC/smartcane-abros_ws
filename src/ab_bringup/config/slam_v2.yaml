@@ -1,0 +1,24 @@
+slam_toolbox:
+  ros__parameters:
+    mode: mapping
+    map_frame: map
+    odom_frame: odom
+    base_frame: base_footprint
+    resolution: 0.05
+    
+    # [FIX 4] Relax the update and publish intervals. 
+    # 2.0 seconds is standard for live navigation on SBCs.
+    map_update_interval: 2.0 
+    map_publish_period: 2.0
+    
+    # [FIX 5] Drop from 0.02 (50Hz) to 0.05 (20Hz). 
+    # Nav2's global costmap only updates at 1Hz anyway.
+    transform_publish_period: 0.05 
+    
+    tf_buffer_duration: 30.0
+    minimum_time_interval: 0.0
+    max_laser_range: 12.0
+    throttle_scans: 1
+    minimum_travel_distance: 0.03
+    minimum_travel_heading: 0.05
+    use_lifecycle_manager: false

@@ -1,0 +1,568 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# nav2_params_v3g.yaml  —  Smart Cane / Mecanum Robot  /  Pi4 4GB  /  ROS 2 Jazzy
+# ═══════════════════════════════════════════════════════════════════════════════
+#
+# Robot specs:
+#   Wheel radius  : 0.038088 m   Track width : 0.144 m   Wheel base : 0.184 m
+#   Body size     : ~0.19 m long × 0.15 m wide   (circumscribed r ≈ 0.12 m)
+#   Drive type    : Mecanum (holonomic / omnidirectional)
+#   LiDAR         : RPLIDAR  → /scan
+#   Compute       : Raspberry Pi 4 4GB
+#
+# Changelog v3b → v3c  (all changes tagged [v3c]):
+#
+#   Changelog v3c → v3d:
+#
+#   ISSUE 6 — Robot spins excessively (large rotation, not proportionate)
+#     [v3d] navigate_to_pose_ab.xml spin_dist: 1.57 → 0.78 rad (45°)
+#           Default BT spins 90° regardless of what is needed.  45° is
+#           sufficient for a mecanum robot to find a clear direction;
+#           the global planner handles the rest.
+#     [v3d] behavior_server spin: added max/min_rotational_vel + acc_lim
+#           params so the spin executes at a controlled, predictable speed.
+#
+#   ISSUE 7 — Spin is delayed (wait fires before spin)
+#     [v3d] navigate_to_pose_ab.xml recovery order changed:
+#           DEFAULT:  ClearCostmap → Wait(5s) → Spin(90°) → Backup
+#           v3d:      Spin(45°) → ClearCostmaps → Backup(15cm) → Wait(1s)
+#           Robot now reacts immediately with a quick spin rather than
+#           sitting still for 5 seconds first.
+#     [v3d] bt_navigator default_nav_to_pose_bt_xml now points to
+#           navigate_to_pose_ab.xml — previously this line was commented out
+#           so the default Nav2 BT was still being used despite v3c having
+#           the correct params everywhere else.
+#
+#   Changelog v3d → v3e  (all changes tagged [v3e]):
+#
+#   Changelog v3e → v3f  (all changes tagged [v3f]):
+#
+#   [v3f] bt_navigator plugin_lib_names added explicitly
+#         Without this list Nav2 loads its own internal defaults which do
+#         NOT include nav2_clearing_rotation_bt_node.  The full standard
+#         set is listed plus the clearing rotation node needed for
+#         obstacle-aware spin direction in the custom BT.
+#
+#   [v3f] planner switched NavFn → SmacPlanner2D
+#         NavFn (Dijkstra) picks the cheapest path, not the most centered.
+#         It hugs whichever wall has lower cost — typically the one SLAM
+#         mapped first.  SmacPlanner2D uses A* with a cost_travel_multiplier
+#         that penalises proximity to obstacles, naturally pushing the path
+#         toward the center of corridors and free space.
+#
+#   [v3f] custom_nav_bt.xml updated: Spin → ClearingRotation
+#         Spin behavior was open-loop (always CCW regardless of obstacle
+#         location).  ClearingRotation reads the live local costmap and
+#         rotates toward the side with least cost — i.e., away from the
+#         obstacle.  Requires nav2_clearing_rotation_bt_node in plugin list.
+#
+#   ── All v3e changes are retained below ─────────────────────────────────
+#
+#   ROOT CAUSE (confirmed from RViz costmap image + full log):
+#     inflation_radius: 0.25 is catastrophically large for this room.
+#     Room size = 95×84 cells × 0.05m = 4.75m × 4.2m.
+#     With 0.25m inflation on every wall, doorways/passages fill with
+#     lethal cost and the planner correctly reports "no path found".
+#     Every symptom in the log (instant collision, spin fails, backup fails,
+#     GridBased failed to plan) is a downstream consequence of this one value.
+#
+#   [v3e] CRIT inflation_radius: 0.25 → 0.13 (both costmaps)
+#         0.25m means walls grow 25cm into free space on each side.
+#         In corridors or near furniture this eliminates all traversable
+#         space.  0.13m gives a safe 13cm buffer — still larger than v3c's
+#         0.12m but not room-filling.
+#
+#   [v3e] CRIT cost_scaling_factor: 5.0 → 3.0 (both costmaps)
+#         At 5.0 the cost gradient decays very steeply — cells just inside
+#         the inflation radius jump to near-lethal cost.  At 3.0 the
+#         gradient is softer and the planner can find paths that pass
+#         closer to walls without treating them as impassable.
+#
+#   [v3e] FIX max_allowed_time_to_collision_up_to_carrot: 2.0 → 1.0
+#         RPP was looking 2.0s × 0.38m/s = 76cm ahead for collisions.
+#         With any inflation at all, there was always an obstacle within
+#         76cm → instant "collision ahead" on every cycle.  1.0s = 38cm
+#         lookahead is proportionate to the robot's actual stopping distance.
+#
+#   [v3e] FIX obstacle_min_range / raytrace_min_range: 0.15 → 0.20
+#         Increasing from 15cm to 20cm gives more headroom to filter out
+#         body/cane returns that were still leaking through at 15cm and
+#         contributing to the costmap bloat seen in the image.
+#
+#   [v3e] FIX robot_radius: 0.17 → 0.15 (both costmaps)
+#         At 0.17m with inflation 0.13m the total clearance from any wall
+#         before lethal cost = 0.30m.  0.15m + 0.13m = 0.28m which is
+#         still safe but allows the planner to route through tighter gaps.
+#
+#   ── All v3d changes are retained below ─────────────────────────────────
+#
+#   ISSUE 1 — Robot stops at ~80% of path (planner/goal-checker mismatch)
+#     [v3c] planner GridBased tolerance: 0.5 → 0.25
+#           NavFn was terminating the global path 50 cm from the goal while
+#           the goal checker required the robot to be within 25 cm.  RPP
+#           then had no valid path segment to follow to close the remaining
+#           gap → "goal failed".  Both values now set to 0.25 m.
+#     [v3c] xy_goal_tolerance: 0.25 → 0.30
+#           Slightly loosened so SLAM positional drift (~10 cm) does not
+#           prevent the goal checker from ever triggering.  Matches planner
+#           tolerance with a small safety margin.
+#
+#   ISSUE 2 — Path too close to walls / "collision ahead" stops
+#     [v3c] Both costmaps inflation_radius: 0.12 → 0.25
+#           At 0.12 m the planner was routing paths within one robot-width
+#           of walls.  0.25 m pushes paths ≥ 25 cm from any obstacle,
+#           giving RPP a clear corridor and stopping the false collision
+#           detections near walls.
+#     [v3c] Both costmaps robot_radius: 0.13 → 0.17
+#           Actual circumscribed radius is ~0.12 m; 0.17 m adds a 5 cm
+#           safety buffer so the footprint clearing correctly removes cells
+#           under the robot (prevents the robot from treating its own
+#           position as lethal).
+#     [v3c] Both costmaps obstacle_min_range / raytrace_min_range: 0.0 → 0.15
+#           LiDAR returns from robot body / cane at < 15 cm were being
+#           marked as obstacles and inflated, creating a cost bubble that
+#           moved with the robot and confused the planner near the goal.
+#     [v3c] collision_monitor scan min_range: 0.0 → 0.18
+#           Prevents body / cane returns from feeding the stop polygon.
+#     [v3c] global_costmap update_frequency / publish_frequency: 1.0 → 2.0
+#           SLAM publishes the map every 0.5 s; 1 Hz costmap was too slow
+#           to reflect newly mapped walls before the planner used them.
+#
+#   ISSUE 3 — Too slow
+#     [v3c] desired_linear_vel: 0.25 → 0.38 m/s
+#           Conservative but noticeably faster.  Max motor is 0.6 m/s;
+#           0.38 gives RPP room to slow for corners without feeling sluggish.
+#     [v3c] min_approach_linear_velocity: 0.08 → 0.12 m/s
+#           Slightly faster approach to goal so the robot doesn't crawl
+#           the last 30 cm.
+#     [v3c] cost_scaling_gain: 1.0 → 0.5
+#           RPP was halving speed near any inflated cell.  With inflation
+#           now at 0.25 m the robot spends more time near cost; lower gain
+#           prevents excessive slow-down in open corridors.
+#
+#   ISSUE 4 — 5-second wait in recovery
+#     The 5 s wait is hardcoded in Nav2's default BT XML (NavigateToPose.xml).
+#     It cannot be changed from the params file alone — a custom BT is needed.
+#     Mitigation: fixing issues 1 & 2 removes the conditions that trigger
+#     recovery in the first place, so the wait behavior should rarely fire.
+#     A custom BT path is noted in bt_navigator below for when you want to
+#     shorten it further.
+#
+#   ISSUE 5 — Local costmap shows obstacles closer than reality
+#     Fixed by the inflation_radius, robot_radius, and obstacle_min_range
+#     changes in issue 2 above.  These three together ensure:
+#       a) Self-reflections are not marked as obstacles.
+#       b) The robot footprint clears a realistically-sized area.
+#       c) Inflation gradient starts at a distance that matches physical walls.
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# AMCL  —  particle filter localisation
+# (kept for completeness; not active in SLAM / nav2_txsef mode)
+# ───────────────────────────────────────────────────────────────────────────────
+amcl:
+  ros__parameters:
+    use_sim_time: False
+    set_initial_pose: True
+    initial_pose:
+      x: 0.0
+      y: 0.0
+      z: 0.0
+      yaw: 0.0
+    robot_model_type: "nav2_amcl::OmniMotionModel"
+    alpha1: 0.2
+    alpha2: 0.2
+    alpha3: 0.2
+    alpha4: 0.2
+    alpha5: 0.2
+    base_frame_id: "base_footprint"
+    global_frame_id: "map"
+    odom_frame_id: "odom"
+    scan_topic: "/scan"
+    min_particles: 500
+    max_particles: 2000
+    pf_err: 0.05
+    pf_z: 0.99
+    resample_interval: 1
+    recover_alpha_fast: 0.0
+    recover_alpha_slow: 0.0
+    save_pose_rate: 0.5
+    tf_broadcast: true
+    laser_model_type: "likelihood_field"
+    laser_min_range: 0.15
+    laser_max_range: 12.0
+    z_hit: 0.5
+    z_max: 0.05
+    z_rand: 0.5
+    z_short: 0.05
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# BT Navigator
+# ───────────────────────────────────────────────────────────────────────────────
+bt_navigator:
+  ros__parameters:
+    use_sim_time: False
+    global_frame: map
+    robot_base_frame: base_footprint
+    odom_topic: /odom
+    bt_loop_duration: 10
+    default_server_timeout: 20000
+    # [v3g] Custom BT with alternating CCW/CW spin recovery.
+    #        File: ~/abros_ws/src/ab_bringup/config/custom_nav_bt.xml
+    default_nav_to_pose_bt_xml: "$(find-pkg-share ab_bringup)/config/custom_nav_bt.xml"
+    # [v3g] plugin_lib_names REMOVED entirely.
+    #        ClearingRotation BT node does not exist in Nav2 Jazzy —
+    #        nav2_clearing_rotation_bt_node.so is not installed on this Pi.
+    #        The custom BT now uses alternating Spin (CCW then CW) via
+    #        RoundRobin which achieves the same practical effect and uses
+    #        only the standard nodes that Nav2 Jazzy ships with.
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Controller Server
+# ───────────────────────────────────────────────────────────────────────────────
+controller_server:
+  ros__parameters:
+    use_sim_time: False
+    controller_frequency: 10.0
+    failure_tolerance: 0.5           # seconds — tighter than v3b's 3.0
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.001  # non-zero required for mecanum strafing
+    min_theta_velocity_threshold: 0.001
+
+    progress_checker_plugin: "progress_checker"
+    goal_checker_plugins: ["general_goal_checker"]
+    controller_plugins: ["FollowPath"]
+
+    # ── Progress checker ────────────────────────────────────────────────────
+    progress_checker:
+      plugin: "nav2_controller::SimpleProgressChecker"
+      required_movement_radius: 0.05
+      movement_time_allowance: 20.0
+
+    # ── Goal checker ────────────────────────────────────────────────────────
+    general_goal_checker:
+      stateful: True
+      plugin: "nav2_controller::SimpleGoalChecker"
+      # [v3c] 0.25 → 0.30: accounts for SLAM positional drift; aligns with
+      #       planner tolerance so the path always reaches the acceptance zone.
+      xy_goal_tolerance: 0.15
+      # 6.28 = full circle = yaw is completely ignored at goal.
+      # Cane robot does not need to arrive at a specific heading.
+      yaw_goal_tolerance: 6.28
+
+    # ── RegulatedPurePursuit controller ─────────────────────────────────────
+    FollowPath:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+
+      # [v3c] 0.25 → 0.38 m/s — noticeably faster while leaving RPP room to
+      #       decelerate on corners.  Hard motor limit is 0.6 m/s.
+      desired_linear_vel: 0.38
+
+      lookahead_dist: 0.4
+      min_lookahead_dist: 0.3
+      max_lookahead_dist: 0.9
+      lookahead_time: 1.5
+
+      # Mecanum does not need to spin before moving — strafe directly on path.
+      use_rotate_to_heading: false
+      rotate_to_heading_angular_vel: 0.5
+
+      transform_tolerance: 0.4
+
+      use_velocity_scaled_lookahead_dist: false
+
+      # [v3c] 0.08 → 0.12 m/s — prevents crawling the final approach segment.
+      min_approach_linear_velocity: 0.12
+      approach_velocity_scaling_dist: 0.6
+
+      use_collision_detection: true
+      # [v3e] 2.0 → 1.0: at 0.38m/s, 2.0s meant RPP looked 76cm ahead for
+      #       collisions — always found inflated cost → instant abort every
+      #       cycle.  1.0s = 38cm is proportionate to actual stopping distance.
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+
+      use_regulated_linear_velocity_scaling: true
+      cost_scaling_dist: 0.3
+      # [v3c] 1.0 → 0.5 — with inflation_radius now 0.25 m the robot spends
+      #       more time near cost cells; lower gain prevents excessive
+      #       slow-down in open corridors.
+      cost_scaling_gain: 0.5
+      inflation_cost_scaling_factor: 5.0
+
+      regulate_turning_speed: true
+      max_angular_accel: 1.0
+      max_robot_pose_search_dist: 10.0
+      allow_reversing: false
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Local Costmap  (rolling 3×3 m window around robot)
+# ───────────────────────────────────────────────────────────────────────────────
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: False
+      global_frame: odom
+      robot_base_frame: base_footprint
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      rolling_window: true
+      width: 3
+      height: 3
+      resolution: 0.05
+
+      # [v3e] 0.17 → 0.15: reduces total wall clearance from 0.30m to 0.28m,
+      #       allowing the planner to route through tighter passages.
+      robot_radius: 0.15
+
+      plugins: ["voxel_layer", "inflation_layer"]
+
+      voxel_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          raytrace_max_range: 3.0
+          # [v3e] 0.15 → 0.20: more aggressive filtering of body/cane returns
+          #       that were still leaking into the costmap at 15cm.
+          raytrace_min_range: 0.20
+          obstacle_max_range: 2.0
+          obstacle_min_range: 0.20   # [v3e] was 0.15
+
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        # [v3e] 0.25 → 0.13 ROOT CAUSE FIX for room-filling inflation.
+        # [v3f] 0.13 → 0.16: Nav2 requires inflation_radius >= inscribed radius
+        #       (0.157m computed from robot_radius 0.15).  0.13 triggered ERROR
+        #       and SmacPlanner warning.  0.16 satisfies the constraint while
+        #       keeping inflation tight enough not to fill corridors.
+        inflation_radius: 0.19
+        # [v3e] 5.0 → 3.0: softer gradient so paths near walls are not
+        #       treated as near-lethal; planner can route through tighter gaps.
+        cost_scaling_factor: 2.7
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Global Costmap  (live SLAM map + obstacles)
+# ───────────────────────────────────────────────────────────────────────────────
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: False
+      global_frame: map
+      robot_base_frame: base_footprint
+
+      # [v3c] 1.0 → 2.0: SLAM publishes map every 0.5 s; 1 Hz costmap was
+      #       too slow to reflect new walls before the planner used them.
+      update_frequency: 2.0
+      publish_frequency: 2.0
+
+      resolution: 0.05
+      robot_radius: 0.15             # [v3e] 0.17 → 0.15: matches local costmap
+
+      track_unknown_space: true
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: True
+
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        enabled: True
+        observation_sources: scan
+        scan:
+          topic: /scan
+          data_type: "LaserScan"
+          max_obstacle_height: 2.0
+          clearing: True
+          marking: True
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.20   # [v3e] was 0.15
+          obstacle_max_range: 2.0
+          obstacle_min_range: 0.20   # [v3e] was 0.15
+
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        inflation_radius: 0.19       # [v3f] 0.13 → 0.16: must be >= inscribed radius 0.157 — matches local costmap
+        cost_scaling_factor: 2.7     # [v3e] 5.0 → 3.0: softer gradient
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Map Server
+# ───────────────────────────────────────────────────────────────────────────────
+map_server:
+  ros__parameters:
+    use_sim_time: False
+    yaml_filename: ""
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Planner Server  (global path planning)
+# ───────────────────────────────────────────────────────────────────────────────
+planner_server:
+  ros__parameters:
+    use_sim_time: False
+    expected_planner_frequency: 2.0
+    planner_plugins: ["GridBased"]
+
+    GridBased:
+      plugin: "nav2_smac_planner::SmacPlanner2D"
+      tolerance: 0.15
+      downsample_costmap: false
+      downsampling_factor: 1
+      allow_unknown: true
+      max_iterations: 1000000
+      max_planning_time: 2.0
+      # Key lever for path centering — higher value = stronger preference
+      # for cells away from walls.  Needs to be high enough that the planner
+      # "feels" the cost gradient and routes toward cheaper (central) cells.
+      # 2.0 was too weak with inflation_radius 0.16 (gradient too short).
+      # 5.0 gives strong centering without requiring large inflation radius.
+      cost_travel_multiplier: 5.0
+      use_final_approach_orientation: false
+      smoother:
+        max_iterations: 1000
+        w_smooth: 0.5     # increased — stronger smoothing pulls path away from corners
+        w_data: 0.2
+        tolerance: 1.0e-10
+        do_refinement: true
+        refinement_num: 3  # extra refinement pass for cleaner centerline
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Smoother Server
+# ───────────────────────────────────────────────────────────────────────────────
+smoother_server:
+  ros__parameters:
+    use_sim_time: False
+    smoother_plugins: ["simple_smoother"]
+    simple_smoother:
+      plugin: "nav2_smoother::SimpleSmoother"
+      tolerance: 1.0e-10
+      max_its: 1000
+      do_refinement: True
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Behavior Server  (recovery: spin, backup, wait)
+# ───────────────────────────────────────────────────────────────────────────────
+behavior_server:
+  ros__parameters:
+    use_sim_time: False
+    global_frame: odom
+    robot_base_frame: base_footprint
+    transform_tolerance: 0.4
+    cycle_frequency: 10.0
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    behavior_plugins: ["spin", "backup", "drive_on_heading", "wait"]
+    spin:
+      plugin: "nav2_behaviors::Spin"
+      # [v3d] Spin speed params — controls how fast the recovery spin executes.
+      # max_rotational_vel must be ≤ velocity_smoother max_velocity[2] (1.5 rad/s).
+      max_rotational_vel: 0.8      # rad/s — moderate speed, not jarring
+      min_rotational_vel: 0.3      # rad/s — minimum to overcome static friction
+      rotational_acc_lim: 1.5      # rad/s² — smooth acceleration into the spin
+    backup:
+      plugin: "nav2_behaviors::BackUp"
+    drive_on_heading:
+      plugin: "nav2_behaviors::DriveOnHeading"
+    wait:
+      plugin: "nav2_behaviors::Wait"
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Velocity Smoother
+# ───────────────────────────────────────────────────────────────────────────────
+velocity_smoother:
+  ros__parameters:
+    use_sim_time: False
+    smoothing_frequency: 20.0
+    scale_velocities: false
+    feedback: "OPEN_LOOP"
+    # Consistent with motor_tel_node: max_lin 0.6, max_strafe 0.6, max_ang 1.5
+    max_velocity:  [ 0.5,  0.5,  1.5]
+    min_velocity:  [-0.5, -0.5, -1.5]
+    max_accel:     [ 1.5,  1.5,  2.5]
+    max_decel:     [-2.5, -2.5, -3.2]
+    deadband_velocity: [0.0, 0.0, 0.0]
+    velocity_timeout: 1.0
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Collision Monitor
+# ───────────────────────────────────────────────────────────────────────────────
+collision_monitor:
+  ros__parameters:
+    use_sim_time: False
+    base_frame_id: "base_footprint"
+    odom_frame_id: "odom"
+    cmd_vel_in_topic: "cmd_vel_smoothed"
+    cmd_vel_out_topic: "cmd_vel"
+    transform_tolerance: 0.4
+    source_timeout: 1.0
+    observation_sources: ["scan"]
+
+    scan:
+      type: "scan"
+      topic: "/scan"
+      enabled: True
+      # [v3c] 0.0 → 0.18: prevents robot body / cane returns from ever
+      #       feeding the stop polygon — first line of defense.
+      min_range: 0.18
+
+    # ── EFFECTIVELY DISABLED via min_points: 9999 ──────────────────────────
+    # Root cause: LiDAR mounted on robot front; cane/wiring permanently
+    # fall inside any useful stop polygon → monitor blocked cmd_vel.
+    #
+    # TODO: add laser_filters angular mask to bringup (black out ±30° around
+    # 180° where cane appears), then restore min_points: 4 and min_range: 0.0
+    # to re-enable real collision stopping.
+    polygons: ["PolygonStop"]
+    PolygonStop:
+      type: "polygon"
+      points: "[[0.22, 0.13], [0.22, -0.13], [-0.12, -0.13], [-0.12, 0.13]]"
+      action_type: "stop"
+      min_points: 9999
+      visualize: True
+      polygon_pub_topic: "polygon_stop"
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Waypoint Follower
+# ───────────────────────────────────────────────────────────────────────────────
+waypoint_follower:
+  ros__parameters:
+    use_sim_time: False
+    loop_rate: 20
+    stop_on_failure: false
+    waypoint_task_executor_plugin: "wait_at_waypoint"
+    wait_at_waypoint:
+      plugin: "nav2_waypoint_follower::WaitAtWaypoint"
+      waypoint_pause_duration: 200
+
+
+# ───────────────────────────────────────────────────────────────────────────────
+# Docking Server  (not actively used — prevents startup errors)
+# ───────────────────────────────────────────────────────────────────────────────
+docking_server:
+  ros__parameters:
+    use_sim_time: False
+    dock_plugins: ["simple_charging_dock"]
+    simple_charging_dock:
+      plugin: "opennav_docking::SimpleChargingDock"
+      docking_threshold: 0.05
+      staging_x_offset: -0.5
+      use_external_detection_pose: false
+      use_battery_status: false

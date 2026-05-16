@@ -1,0 +1,31 @@
+# Normalize text files
+* text=auto
+
+# ROS/Python/Linux files should keep Linux line endings
+*.py text eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+*.launch.py text eol=lf
+*.xml text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.urdf text eol=lf
+*.xacro text eol=lf
+*.rviz text eol=lf
+*.cfg text eol=lf
+*.md text eol=lf
+
+# Binary/model/media files
+*.caffemodel binary
+*.jpg binary
+*.jpeg binary
+*.png binary
+*.mp4 binary
+*.avi binary
+*.wav binary
+*.bag binary
+*.db3 binary
+*.mcap binary
+*.pt binary
+*.onnx binary
+*.engine binary

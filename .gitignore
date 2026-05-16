@@ -1,0 +1,108 @@
+# ============================================================
+# ROS 2 / colcon generated folders
+# ============================================================
+build/
+install/
+log/
+
+# Sometimes these accidentally exist inside src/
+src/build/
+src/install/
+src/log/
+
+# ============================================================
+# Python cache / compiled files
+# ============================================================
+__pycache__/
+*.py[cod]
+*$py.class
+
+# ============================================================
+# Python virtual environments
+# ============================================================
+venv/
+.venv/
+env/
+abvenv/
+
+# ============================================================
+# Secrets / local environment files
+# ============================================================
+.env
+.env.*
+*.env
+!.env.example
+
+# ============================================================
+# ROS bags / runtime recordings
+# ============================================================
+*.bag
+*.db3
+*.mcap
+science_fair_data/
+science_fair_session_*/
+
+# ============================================================
+# Runtime logs / generated monitoring data
+# ============================================================
+*.log
+logs.txt
+pi_resource_log.csv
+pi_dynamic_resource_log.csv
+
+# ============================================================
+# Camera/audio captures and generated scene images
+# ============================================================
+*.jpg
+*.jpeg
+*.png
+*.mp4
+*.avi
+*.wav
+
+saved_images/
+scene_*.jpg
+cam_test.jpg
+test_image.jpg
+mic_test.wav
+
+# Allow documentation images if you intentionally add them later
+!docs/
+!docs/images/
+!docs/images/**
+
+# ============================================================
+# Generated TF tree files
+# ============================================================
+frames_*.pdf
+frames_*.gv
+
+# ============================================================
+# Large ML/runtime model files
+# Keep MobileNetSSD .caffemodel because your detector needs it.
+# Do not commit future large models unless intentional.
+# ============================================================
+*.pt
+*.pth
+*.onnx
+*.engine
+*.tflite
+
+# ============================================================
+# IDE/editor/system files
+# ============================================================
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ============================================================
+# Temporary files
+# ============================================================
+*.tmp
+*.bak
+*.swp
+*.swo
+
+# Empty/runtime accidental file seen in workspace
+ttyU

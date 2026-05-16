@@ -1,0 +1,19 @@
+detector_node:
+  ros__parameters:
+    # Camera
+    camera_index: 0                 # /dev/video0 — change to 1,2 if needed
+    image_width: 640
+    image_height: 480
+    camera_fov_h_deg: 62.0          # horizontal FOV — measure your camera or check spec
+                                    # Pi Camera v2: 62.2°, typical USB webcam: 60-70°
+
+    # Detection
+    confidence_threshold: 0.45      # lower = more detections but more false positives
+    publish_hz: 5.0                 # frames per second to run inference
+
+    # Output
+    publish_annotated_image: true   # set false to save CPU on Pi
+
+    # Model paths — leave empty to auto-resolve from package share/models/
+    model_prototxt: ''
+    model_caffemodel: ''
